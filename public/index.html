@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>City Explorer</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --card: #1a2233;
+    --card2: #212b40;
+    --accent: #5eead4;
+    --accent2: #818cf8;
+    --text: #e8ecf4;
+    --muted: #93a0b8;
+    --border: #2c3650;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #1b2540 0%, var(--bg) 55%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 32px 16px 80px;
+  }
+  /* The globe column and the content column are laid out as one flex unit that's
+     centered on the page together — this replaces an earlier position:fixed +
+     manually-computed-offset approach that centered the content column in the
+     *leftover* space next to the globe instead of centering the whole pair, which
+     made the page look off-balance. Flexbox centering doesn't need that math. */
+  .page-flex {
+    display: flex; gap: 40px; align-items: flex-start; justify-content: center;
+    max-width: 1240px; margin: 0 auto;
+  }
+  .wrap { width: 780px; max-width: 100%; position: relative; z-index: 2; }
+  h1 {
+    font-size: 1.9rem; margin: 0 0 4px; letter-spacing: -0.02em;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .tagline { color: var(--muted); margin: 0 0 28px; font-size: 0.95rem; }
+
+  #globeStage {
+    display: none;
+    flex: 0 0 400px;
+    position: sticky; top: 32px;
+    flex-direction: column; align-items: center; gap: 16px;
+  }
+  .globe-visual { position: relative; width: 400px; height: 400px; }
+  .globe-visual canvas, .globe-visual iframe {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    border-radius: 50%; display: block;
+  }
+  #globeCanvas { pointer-events: none; transition: opacity 0.9s ease; }
+  #cityMap { border: none; opacity: 0; pointer-events: none; transition: opacity 0.9s ease; background: var(--card); }
+  #cityMap.visible { opacity: 1; pointer-events: auto; }
+  #globeInfo {
+    width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 18px 20px;
+  }
+  #globeInfo .gi-name { font-size: 1.1rem; font-weight: 700; margin: 0 0 8px; }
+  #globeInfo .gi-row {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.88rem; padding: 7px 0; border-top: 1px solid var(--border);
+  }
+  #globeInfo .gi-row:first-of-type { border-top: none; }
+  #globeInfo .gi-label { color: var(--muted); }
+  #globeInfo .gi-value { font-weight: 600; }
+  #globeInfo .gi-empty { color: var(--muted); font-size: 0.88rem; font-style: italic; margin: 0; }
+
+  #photoGallery {
+    display: none;
+    width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    overflow: hidden; padding-bottom: 14px;
+  }
+  #photoGallery .section-title { padding: 16px 18px 0; margin: 0; }
+  .photo-viewport {
+    position: relative; width: 100%; aspect-ratio: 4 / 3; background: var(--card2); margin-top: 12px;
+    overflow: hidden;
+  }
+  .photo-viewport img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo-arrow {
+    position: absolute; top: 50%; transform: translateY(-50%); background: rgba(15, 20, 32, 0.6);
+    border: none; color: #fff; width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
+    font-size: 1.3rem; line-height: 1; display: flex; align-items: center; justify-content: center;
+  }
+  .photo-arrow:hover:not(:disabled) { background: rgba(15, 20, 32, 0.85); }
+  .photo-arrow:disabled { opacity: 0.3; cursor: default; }
+  .photo-arrow-left { left: 10px; }
+  .photo-arrow-right { right: 10px; }
+  .photo-counter { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 10px; }
+  .photo-credit { text-align: center; color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
+  .photo-credit a { color: var(--muted); }
+
+  @media (min-width: 1300px) {
+    #globeStage { display: flex; }
+  }
+
+  .searchbar {
+    display: flex; gap: 8px; margin-bottom: 4px; position: relative;
+  }
+  .search-field { flex: 1; position: relative; }
+  .searchbar input {
+    width: 100%; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 1rem; outline: none;
+  }
+  .searchbar input:focus { border-color: var(--accent2); }
+  .searchbar button {
+    padding: 14px 22px; border-radius: 12px; border: none; cursor: pointer;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #05121a; font-weight: 600; font-size: 0.95rem;
+  }
+  .searchbar button:disabled { opacity: 0.6; cursor: wait; }
+
+  .suggestions {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+    background: var(--card2); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; z-index: 20; box-shadow: 0 12px 28px rgba(0,0,0,0.35);
+  }
+  .suggestions.hidden { display: none; }
+  .suggestion-item {
+    padding: 10px 14px; cursor: pointer; font-size: 0.9rem; display: flex; justify-content: space-between; gap: 10px;
+  }
+  .suggestion-item .place-part { font-weight: 500; }
+  .suggestion-item .region-part { color: var(--muted); font-size: 0.82rem; }
+  .suggestion-item:hover, .suggestion-item.active { background: rgba(94, 234, 212, 0.12); }
+  .suggestion-note { padding: 8px 14px; color: var(--muted); font-size: 0.78rem; }
+  .below-search { margin-bottom: 20px; }
+
+  .history { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; }
+  .history button {
+    background: var(--card2); border: 1px solid var(--border); color: var(--muted);
+    padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; cursor: pointer;
+  }
+  .history button:hover { color: var(--text); border-color: var(--accent2); }
+
+  .status { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; min-height: 1.2em; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 22px; margin-bottom: 16px;
+  }
+  .header-card {
+    background: linear-gradient(135deg, #1e2a4a, #2a1e4a);
+  }
+  .fun-fact-card {
+    background: linear-gradient(135deg, rgba(94, 234, 212, 0.14), rgba(129, 140, 248, 0.14));
+    border-color: var(--accent);
+  }
+  .fun-fact-card .extract { color: var(--text); font-size: 1rem; font-weight: 500; }
+  .fun-fact-list {
+    list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px;
+  }
+  .fun-fact-list li {
+    color: var(--text); font-size: 1rem; font-weight: 500; line-height: 1.5;
+    padding-left: 22px; position: relative;
+  }
+  .fun-fact-list li::before {
+    content: "✨"; position: absolute; left: 0; top: 0.05em; font-size: 0.85em;
+  }
+  .fact-list {
+    list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px;
+  }
+  .fact-list li {
+    color: #d5dbe8; font-size: 0.95rem; line-height: 1.5;
+    padding-left: 18px; position: relative;
+  }
+  .fact-list li::before {
+    content: "—"; position: absolute; left: 0; color: var(--accent2);
+  }
+  .place-name { font-size: 1.6rem; font-weight: 700; margin: 0; }
+  .place-sub { color: var(--muted); margin: 4px 0 0; font-size: 0.95rem; }
+  .quickfacts { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; }
+  .qf { min-width: 100px; }
+  .qf .label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .qf .value { font-size: 1.05rem; font-weight: 600; margin-top: 2px; }
+
+  .section-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 1.05rem; font-weight: 700; margin: 0 0 12px;
+  }
+  .section-title .icon { font-size: 1.2rem; }
+
+  .weather-row { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  .weather-now { font-size: 2.2rem; font-weight: 700; }
+  .weather-desc { color: var(--muted); }
+  .forecast { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  .fday { background: var(--card2); border-radius: 10px; padding: 10px 12px; text-align: center; min-width: 68px; }
+  .fday .d { font-size: 0.75rem; color: var(--muted); }
+  .fday .t { font-size: 0.9rem; margin-top: 4px; }
+
+  .extract { line-height: 1.55; color: #d5dbe8; font-size: 0.95rem; }
+  .extract a, .wiki-link { color: var(--accent); text-decoration: none; }
+
+  .attractions { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .attractions li {
+    background: var(--card2); border-radius: 10px; padding: 10px 14px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 0.92rem;
+  }
+  .attractions .attraction-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .attractions a { color: var(--accent); text-decoration: none; font-weight: 500; }
+  .attractions a:hover { text-decoration: underline; }
+  .attractions .map-link { color: var(--accent2); font-size: 0.82rem; white-space: nowrap; }
+  .attractions .dist { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+  .attraction-tag {
+    background: var(--card); color: var(--muted); font-size: 0.78rem;
+    padding: 2px 8px; border-radius: 999px; white-space: nowrap; text-transform: capitalize;
+  }
+
+  .news-item { padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .news-item:last-child { border-bottom: none; }
+  .news-item a { color: var(--text); text-decoration: none; font-weight: 500; font-size: 0.93rem; }
+  .news-item a:hover { color: var(--accent); }
+  .news-meta { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+
+  .fallback-link {
+    display: inline-block; margin-top: 6px; color: var(--accent2); font-size: 0.9rem;
+  }
+  .empty { color: var(--muted); font-size: 0.9rem; font-style: italic; }
+  .error { color: #f87171; font-size: 0.88rem; }
+
+  .candidates { display: flex; flex-direction: column; gap: 8px; }
+  .candidates button {
+    text-align: left; background: var(--card2); border: 1px solid var(--border); color: var(--text);
+    padding: 12px 14px; border-radius: 10px; cursor: pointer; font-size: 0.93rem;
+  }
+  .candidates button:hover { border-color: var(--accent2); }
+</style>
+</head>
+<body>
+
+<div class="page-flex">
+<div id="globeStage">
+  <div class="globe-visual">
+    <canvas id="globeCanvas" width="400" height="400"></canvas>
+    <iframe id="cityMap" title="City map" loading="lazy"></iframe>
+  </div>
+  <div id="globeInfo">
+    <p class="gi-empty">Search a place to see it here.</p>
+  </div>
+  <div id="photoGallery">
+    <div class="section-title"><span class="icon">📷</span> Photos</div>
+    <div class="photo-viewport">
+      <img id="photoImg" src="" alt="">
+      <button id="photoPrev" class="photo-arrow photo-arrow-left" aria-label="Previous photo" onclick="showPhoto(currentPhotoIndex - 1)">‹</button>
+      <button id="photoNext" class="photo-arrow photo-arrow-right" aria-label="Next photo" onclick="showPhoto(currentPhotoIndex + 1)">›</button>
+    </div>
+    <div id="photoCounter" class="photo-counter"></div>
+    <div id="photoCredit" class="photo-credit"></div>
+  </div>
+</div>
+
+<div class="wrap">
+  <h1>
+    <svg class="logo-mark" viewBox="0 0 40 40" width="34" height="34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="logoGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#5eead4"/>
+          <stop offset="100%" stop-color="#818cf8"/>
+        </linearGradient>
+      </defs>
+      <circle cx="20" cy="20" r="17" fill="none" stroke="url(#logoGrad)" stroke-width="2.5"/>
+      <ellipse cx="20" cy="20" rx="17" ry="7" fill="none" stroke="url(#logoGrad)" stroke-width="1.4" opacity="0.7"/>
+      <path d="M20 3 C 11 3 11 37 20 37" fill="none" stroke="url(#logoGrad)" stroke-width="1.4" opacity="0.7"/>
+      <path d="M20 3 C 29 3 29 37 20 37" fill="none" stroke="url(#logoGrad)" stroke-width="1.4" opacity="0.7"/>
+      <circle cx="30" cy="12" r="6" fill="url(#logoGrad)"/>
+      <circle cx="30" cy="12" r="1.8" fill="#0f1420"/>
+    </svg>
+    City Explorer
+  </h1>
+  <p class="tagline">Researching a city or town? Get its weather, geography, economy, climate, attractions, and recent news in one summary.</p>
+
+  <div class="searchbar">
+    <div class="search-field">
+      <input id="query" type="text" placeholder="Type a town or city (e.g. Porto, Portugal)" autocomplete="off">
+      <div id="suggestions" class="suggestions hidden"></div>
+    </div>
+    <button id="go">Look up</button>
+  </div>
+
+  <div id="historyBar" class="history below-search"></div>
+  <div id="status" class="status"></div>
+  <div id="results"></div>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+<script>
+// --- 3D globe --------------------------------------------------------------
+// Decorative + reactive: idles with a slow spin, then on a successful search
+// rotates to bring the resolved (lat, lon) to face the camera and dollies in,
+// with a small marker dropped at that point on the surface. Entirely optional —
+// if Three.js fails to load (offline, blocked, etc.) initGlobe() just no-ops
+// and the rest of the app works exactly as before.
+let globeScene, globeCamera, globeRenderer, globeMesh, globeMarker;
+let globeReady = false;
+
+function latLonToVector3(lat, lon, radius) {
+  const phi = (90 - lat) * (Math.PI / 180);
+  const theta = (lon + 180) * (Math.PI / 180);
+  return new THREE.Vector3(
+    -radius * Math.sin(phi) * Math.cos(theta),
+    radius * Math.cos(phi),
+    radius * Math.sin(phi) * Math.sin(theta)
+  );
+}
+
+function initGlobe() {
+  const canvas = document.getElementById('globeCanvas');
+  if (!canvas || typeof THREE === 'undefined') return;
+
+  globeScene = new THREE.Scene();
+  globeCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  globeCamera.position.set(0, 0, 3.2);
+
+  globeRenderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  globeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  globeRenderer.setSize(400, 400, false);
+
+  const geometry = new THREE.SphereGeometry(1, 48, 48);
+  const texture = new THREE.TextureLoader().load(
+    'https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg'
+  );
+  const material = new THREE.MeshPhongMaterial({ map: texture, shininess: 4 });
+  globeMesh = new THREE.Mesh(geometry, material);
+  globeScene.add(globeMesh);
+
+  globeScene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  sun.position.set(5, 3, 5);
+  globeScene.add(sun);
+
+  const markerGeo = new THREE.SphereGeometry(0.025, 16, 16);
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0x5eead4 });
+  globeMarker = new THREE.Mesh(markerGeo, markerMat);
+  globeMarker.visible = false;
+  globeMesh.add(globeMarker); // parented so it stays glued to the surface through any rotation
+
+  globeReady = true;
+  requestAnimationFrame(animateGlobe);
+}
+
+let globeIdleSpin = true;
+
+function animateGlobe() {
+  requestAnimationFrame(animateGlobe);
+  if (globeIdleSpin) globeMesh.rotation.y += 0.0015;
+  globeRenderer.render(globeScene, globeCamera);
+}
+
+// Smoothly rotates the globe so (lat, lon) faces the camera, drops a pin there,
+// and dollies the camera in slightly — the "zoom into the exact location" beat.
+function focusGlobeOn(lat, lon) {
+  if (!globeReady) return;
+  globeIdleSpin = false;
+  hideCityMap(); // in case a previous search already faded in a map — start over on the globe
+
+  const targetLocal = latLonToVector3(lat, lon, 1);
+  const targetQuat = new THREE.Quaternion().setFromUnitVectors(
+    targetLocal.clone().normalize(), new THREE.Vector3(0, 0, 1)
+  );
+  const startQuat = globeMesh.quaternion.clone();
+  const startZ = globeCamera.position.z;
+  const endZ = 1.8;
+  const duration = 1800;
+  const startTime = performance.now();
+
+  globeMarker.position.copy(targetLocal.multiplyScalar(1.02));
+  globeMarker.visible = true;
+
+  (function step(now) {
+    const t = Math.min(1, (now - startTime) / duration);
+    const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
+    globeMesh.quaternion.slerpQuaternions(startQuat, targetQuat, eased);
+    globeCamera.position.z = startZ + (endZ - startZ) * eased;
+    if (t < 1) {
+      requestAnimationFrame(step);
+    } else {
+      showCityMap(lat, lon); // globe has settled on the point — cross-fade into a real map
+    }
+  })(startTime);
+}
+
+// Once the globe has zoomed to the right spot, cross-fade in an actual street-level
+// map (OpenStreetMap's free embed, no API key) centered on the same coordinates —
+// this is the "zoom into an actual map of the city" beat, picking up where the
+// globe's own resolution (a big painted texture) can't show real city detail.
+function showCityMap(lat, lon) {
+  const iframe = document.getElementById('cityMap');
+  const canvas = document.getElementById('globeCanvas');
+  if (!iframe || !canvas) return;
+  const d = 0.06; // ~city-scale bounding box, in degrees
+  const bbox = [lon - d, lat - d, lon + d, lat + d].join('%2C');
+  iframe.src = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&marker=${lat}%2C${lon}&layer=mapnik`;
+  iframe.classList.add('visible');
+  canvas.style.opacity = '0';
+}
+
+function hideCityMap() {
+  const iframe = document.getElementById('cityMap');
+  const canvas = document.getElementById('globeCanvas');
+  if (!iframe || !canvas) return;
+  iframe.classList.remove('visible');
+  canvas.style.opacity = '1';
+}
+
+initGlobe();
+// --- end 3D globe ------------------------------------------------------------
+
+// Companion info box under the globe — coordinates show as soon as a place is
+// resolved (in step with the globe's zoom animation), temperature fills in a
+// moment later once the weather call actually returns.
+function updateGlobeInfo(place, tempC) {
+  const box = document.getElementById('globeInfo');
+  if (!box) return;
+  const localTime = place.timezone
+    ? new Date().toLocaleTimeString('en-US', { timeZone: place.timezone, hour: '2-digit', minute: '2-digit' })
+    : null;
+  box.innerHTML = `
+    <p class="gi-name">${place.name}</p>
+    <div class="gi-row"><span class="gi-label">Coordinates</span><span class="gi-value">${fmtCoord(place.latitude, place.longitude)}</span></div>
+    ${tempC !== null && tempC !== undefined ? `<div class="gi-row"><span class="gi-label">Temperature</span><span class="gi-value">${Math.round(tempC)}°C</span></div>` : ''}
+    ${localTime ? `<div class="gi-row"><span class="gi-label">Local Time</span><span class="gi-value">${localTime}</span></div>` : ''}
+  `;
+}
+
+// Photo carousel under the globe. Hidden entirely (rather than shown empty) when
+// a place has no usable photos.
+let currentPhotos = [];
+let currentPhotoIndex = 0;
+
+function renderPhotoGallery(photos) {
+  currentPhotos = photos;
+  currentPhotoIndex = 0;
+  const box = document.getElementById('photoGallery');
+  if (!box) return;
+  box.style.display = photos.length ? 'block' : 'none';
+  if (photos.length) showPhoto(0);
+}
+
+function showPhoto(index) {
+  if (!currentPhotos.length) return;
+  currentPhotoIndex = Math.max(0, Math.min(index, currentPhotos.length - 1));
+  const photo = currentPhotos[currentPhotoIndex];
+  const img = document.getElementById('photoImg');
+  const counter = document.getElementById('photoCounter');
+  const credit = document.getElementById('photoCredit');
+  const prevBtn = document.getElementById('photoPrev');
+  const nextBtn = document.getElementById('photoNext');
+  if (img) { img.src = photo.src; img.alt = photo.title; }
+  if (counter) counter.textContent = `${currentPhotoIndex + 1} / ${currentPhotos.length}`;
+  // Unsplash-sourced photos (proxy) carry credit/link — their API terms require
+  // attributing the photographer. Wikipedia-sourced photos (fallback) have neither,
+  // so this just stays empty for those.
+  if (credit) {
+    credit.innerHTML = photo.credit
+      ? `Photo by ${photo.link ? `<a href="${photo.link}" target="_blank" rel="noopener">${photo.credit}</a>` : photo.credit} on Unsplash`
+      : '';
+  }
+  if (prevBtn) prevBtn.disabled = currentPhotoIndex === 0;
+  if (nextBtn) nextBtn.disabled = currentPhotoIndex === currentPhotos.length - 1;
+}
+
+const WEATHER_CODES = {
+  0: ["Clear sky","☀️"], 1: ["Mainly clear","🌤️"], 2: ["Partly cloudy","⛅"], 3: ["Overcast","☁️"],
+  45: ["Fog","🌫️"], 48: ["Depositing rime fog","🌫️"],
+  51: ["Light drizzle","🌦️"], 53: ["Drizzle","🌦️"], 55: ["Dense drizzle","🌧️"],
+  61: ["Slight rain","🌦️"], 63: ["Rain","🌧️"], 65: ["Heavy rain","🌧️"],
+  66: ["Freezing rain","🌧️"], 67: ["Heavy freezing rain","🌧️"],
+  71: ["Slight snow","🌨️"], 73: ["Snow","🌨️"], 75: ["Heavy snow","❄️"], 77: ["Snow grains","🌨️"],
+  80: ["Slight showers","🌦️"], 81: ["Showers","🌧️"], 82: ["Violent showers","⛈️"],
+  85: ["Slight snow showers","🌨️"], 86: ["Heavy snow showers","❄️"],
+  95: ["Thunderstorm","⛈️"], 96: ["Thunderstorm w/ hail","⛈️"], 99: ["Severe thunderstorm","⛈️"]
+};
+
+const statusEl = document.getElementById('status');
+const resultsEl = document.getElementById('results');
+const input = document.getElementById('query');
+const goBtn = document.getElementById('go');
+const historyBar = document.getElementById('historyBar');
+const suggestionsEl = document.getElementById('suggestions');
+
+function setStatus(msg) { statusEl.textContent = msg || ''; }
+
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem('placeDossierHistory') || '[]'); } catch(e) { return []; }
+}
+function saveHistory(label) {
+  let h = getHistory().filter(x => x.toLowerCase() !== label.toLowerCase());
+  h.unshift(label);
+  h = h.slice(0, 8);
+  localStorage.setItem('placeDossierHistory', JSON.stringify(h));
+  renderHistory();
+}
+function renderHistory() {
+  const h = getHistory();
+  historyBar.innerHTML = '';
+  h.forEach(label => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => { input.value = label; runSearch(label); };
+    historyBar.appendChild(b);
+  });
+}
+renderHistory();
+
+// Every network call in the app goes through here. A request that just hangs
+// (slow API, dropped connection — not even an error, simply never resolving) used
+// to freeze the whole search forever, since no try/catch can rescue an await that
+// never settles. Aborting after a timeout turns that into an ordinary failure that
+// the existing try/catch and Promise.allSettled fallbacks already know how to handle.
+async function safeJson(url, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Request timed out');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function geocode(name, count = 10) {
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=${count}&language=en&format=json`;
+  const data = await safeJson(url);
+  return data.results || [];
+}
+
+function stripDiacritics(str) {
+  return str.normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+function parseQuery(raw) {
+  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+  return { primary: parts[0] || raw.trim(), hint: parts.slice(1).join(' ') };
+}
+
+// Open-Meteo's geocoder only matches on the bare place name, not "town, region".
+// It also sometimes lacks small towns entirely. This tries the raw query, then
+// just the town name, then an accent-stripped version. If a comma-free query like
+// "Potrero Santa Cruz" still finds nothing, it progressively drops trailing words
+// and retries the shorter name, treating the dropped words as a region hint
+// (handles small towns that are only findable as "<town>" + "<region>", e.g. the
+// town "Potrero" in Costa Rica's "Santa Cruz" canton) — then re-ranks by that hint.
+async function geocodeSmart(rawQuery) {
+  const { primary, hint } = parseQuery(rawQuery);
+
+  // Common names like "Potrero" can have 100+ places worldwide, and the right one
+  // is often outside the default top-10 relevance results — fetch the widest pool
+  // Open-Meteo allows (its max is 100; higher throws) whenever we have a region
+  // hint to re-rank by, comma-given or not.
+  const WIDE_COUNT = 100;
+  let results = await geocode(rawQuery);
+  if (!results.length && primary !== rawQuery) {
+    results = await geocode(primary, hint ? WIDE_COUNT : 10);
+  }
+  if (!results.length && stripDiacritics(primary) !== primary) {
+    results = await geocode(stripDiacritics(primary), hint ? WIDE_COUNT : 10);
+  }
+
+  let effectiveHint = hint;
+  if (!results.length && !rawQuery.includes(',')) {
+    const words = primary.trim().split(/\s+/);
+    for (let drop = 1; drop < words.length && !results.length; drop++) {
+      const candidate = await geocode(words.slice(0, words.length - drop).join(' '), WIDE_COUNT);
+      if (candidate.length) {
+        results = candidate;
+        effectiveHint = words.slice(words.length - drop).join(' ');
+      }
+    }
+  }
+
+  let hintConfirmed = !effectiveHint;
+  if (results.length && effectiveHint) {
+    // Score by how many hint words appear in the place's admin fields, rather than
+    // requiring the hint as one exact phrase — region name and country/province
+    // order in a hint ("Santa Cruz Guanacaste") often doesn't match the field order
+    // Open-Meteo returns them in ("Guanacaste Province" / "Santa Cruz").
+    const hintWords = stripDiacritics(effectiveHint).toLowerCase().split(/\s+/).filter(Boolean);
+    const score = (place) => {
+      const text = stripDiacritics([place.admin1, place.admin2, place.admin3, place.country].filter(Boolean).join(' ')).toLowerCase();
+      return hintWords.filter(w => text.includes(w)).length;
+    };
+    results = results.slice().sort((a, b) => score(b) - score(a));
+    // Require the FULL hint to match, not just any word of it — otherwise a hint
+    // like "Puntarenas Costa Rica" counts as "confirmed" by a candidate that only
+    // matches "Costa Rica" (the country) while being in a completely different,
+    // wrong province, masking exactly the cases the Wikipedia blend below exists to
+    // catch.
+    hintConfirmed = score(results[0]) === hintWords.length;
+  }
+
+  // Open-Meteo sometimes has plenty of same-named places worldwide but is simply
+  // missing the specific one in the requested region — e.g. the famous "Monteverde"
+  // cloud-forest town in Costa Rica's Puntarenas isn't in its database at all, even
+  // though dozens of unrelated Monteverdes elsewhere are — so `results` never looked
+  // empty enough to trigger the Wikipedia fallback in geocodeWithFallback below. If
+  // we have a region hint but nothing in the pool is actually confirmed to be there,
+  // blend in Wikipedia results (which do know about it) instead of confidently
+  // returning a wrong-country list.
+  if (effectiveHint && !hintConfirmed) {
+    try {
+      const wikiResults = await geocodeViaWikipedia(rawQuery);
+      // Wikipedia's own search ranking is by full-text relevance, not by whether the
+      // result is actually named what was searched for — a hit like "Puntarenas
+      // Province" can outrank "Monteverde" itself just because the hint word appears
+      // more prominently in that article. Put name matches first.
+      const primaryLower = stripDiacritics(primary).toLowerCase();
+      wikiResults.sort((a, b) => {
+        const aMatch = stripDiacritics(a.name).toLowerCase().includes(primaryLower) ? 0 : 1;
+        const bMatch = stripDiacritics(b.name).toLowerCase().includes(primaryLower) ? 0 : 1;
+        return aMatch - bMatch;
+      });
+      if (wikiResults.length) results = [...wikiResults, ...results];
+    } catch (e) { /* Open-Meteo's (unconfirmed) results still stand */ }
+  }
+
+  return dedupeByLabel(dedupeNearby(results)).slice(0, 10);
+}
+
+// The text shown for a candidate in the "multiple matches" picker — name plus
+// whatever admin levels we have, finest first.
+function candidateLabel(c) {
+  return [c.name, c.admin2, c.admin1, c.country || c.country_code].filter(Boolean).join(', ');
+}
+
+// Some sparse datasets (e.g. Open-Meteo's Bolivia entries) have no admin2/admin3
+// at all, so genuinely different villages hundreds of km apart can still render
+// with an identical label ("Potrero, Santa Cruz Department, Bolivia" x5). The user
+// can't meaningfully choose between picker rows they can't tell apart, so collapse
+// those down to the single best-ranked one — same principle as dedupeNearby, just
+// keyed on the label instead of proximity.
+function dedupeByLabel(results) {
+  const seen = new Set();
+  const kept = [];
+  for (const r of results) {
+    const label = candidateLabel(r);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    kept.push(r);
+  }
+  return kept;
+}
+
+// Open-Meteo sometimes has the same locality as two gazetteer entries a few km
+// apart (same name, same province/canton/district, slightly different lat/lon/
+// elevation) — collapses to noisy-looking "duplicate" picker rows. Only merge
+// entries that share the full admin hierarchy AND are close together, so distinct
+// same-named villages spread across a large region (e.g. Bolivia's Santa Cruz
+// Department) stay separate.
+function dedupeNearby(results, thresholdKm = 10) {
+  const kept = [];
+  for (const r of results) {
+    const isDup = kept.some(k =>
+      k.name === r.name &&
+      (k.admin1 || '') === (r.admin1 || '') &&
+      (k.admin2 || '') === (r.admin2 || '') &&
+      (k.admin3 || '') === (r.admin3 || '') &&
+      k.country === r.country &&
+      haversineKm(k.latitude, k.longitude, r.latitude, r.longitude) <= thresholdKm
+    );
+    if (!isDup) kept.push(r);
+  }
+  return kept;
+}
+
+// geocodeSmart already blends in Wikipedia candidates itself when it has a region
+// hint it can't confirm (see the comment in there) — this is the last resort for
+// when there's no hint at all to work with, e.g. a bare name Open-Meteo has zero
+// entries for.
+async function geocodeWithFallback(rawQuery) {
+  const results = await geocodeSmart(rawQuery);
+  if (results.length) return results;
+
+  try {
+    return await geocodeViaWikipedia(rawQuery);
+  } catch (e) {
+    return [];
+  }
+}
+
+async function geocodeViaWikipedia(query) {
+  const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=5`;
+  const searchData = await safeJson(searchUrl);
+  const hits = searchData?.query?.search || [];
+  if (!hits.length) return [];
+
+  const titles = hits.map(h => h.title);
+  const coordUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(titles.join('|'))}&prop=coordinates&format=json&origin=*`;
+  const coordData = await safeJson(coordUrl);
+  const pages = coordData?.query?.pages || {};
+
+  const out = [];
+  for (const pid in pages) {
+    const p = pages[pid];
+    const coord = p.coordinates?.[0];
+    if (coord) {
+      // Wikipedia article titles are often "Name, Region" or "Name, Country" (or
+      // just "Name" for a landmark like "Monteverde Cloud Forest Reserve") — keep
+      // whatever follows the first comma as a stand-in region/country for display,
+      // rather than discarding it, since these candidates otherwise render with no
+      // location context at all in the picker.
+      const [name, ...rest] = p.title.split(',').map(s => s.trim());
+      out.push({
+        name, admin1: '', admin2: '', country: rest.join(', '),
+        latitude: coord.lat, longitude: coord.lon,
+        timezone: undefined, population: undefined, elevation: undefined,
+        _wikiTitle: p.title
+      });
+    }
+  }
+  return out;
+}
+
+async function resolveWikiTitle(place) {
+  if (place._wikiTitle) return place._wikiTitle;
+  return findWikiTitle(place.name, place.country, place.latitude, place.longitude);
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.asin(Math.sqrt(a));
+}
+
+// How far (km) a matched article's own coordinates may be from the place being
+// looked up before we distrust the match. Full-text search on an obscure name like
+// "Potrero Bolivia" can surface an unrelated article that just happens to mention
+// both words (e.g. a neighboring province) — accepting it blindly shows the wrong
+// place's description with no indication anything is off.
+const WIKI_MATCH_MAX_KM = 250;
+
+async function getWeather(lat, lon) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`;
+  return safeJson(url);
+}
+
+async function findWikiTitle(name, country, lat, lon) {
+  const q = country ? `${name} ${country}` : name;
+  const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=5`;
+  const data = await safeJson(url);
+  const hits = data?.query?.search || [];
+  if (!hits.length) return null;
+  if (lat === undefined || lon === undefined) return hits[0].title;
+
+  const titles = hits.map(h => h.title);
+  const coordUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(titles.join('|'))}&prop=coordinates&format=json&origin=*`;
+  const coordData = await safeJson(coordUrl);
+  const coordByTitle = {};
+  Object.values(coordData?.query?.pages || {}).forEach(p => {
+    if (p.coordinates?.[0]) coordByTitle[p.title] = p.coordinates[0];
+  });
+
+  // Only trust a hit we can confirm is actually nearby. If every candidate either
+  // lacks coordinates or is too far away, there's no reliable match — better to
+  // show nothing than the wrong place.
+  for (const title of titles) {
+    const c = coordByTitle[title];
+    if (c && haversineKm(lat, lon, c.lat, c.lon) <= WIKI_MATCH_MAX_KM) return title;
+  }
+  return null;
+}
+
+async function getWikiSummary(title) {
+  const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+  return safeJson(url);
+}
+
+// The lead paragraph (used for the Geography card above) is usually dry — "X is a
+// town in Y with population Z". The genuinely interesting stuff (a famous first, an
+// odd bit of history, a record, a namesake) tends to live further down the article.
+// So this pulls the FULL plain-text article and scores every sentence by whether it
+// reads like a stand-out fact, rather than just taking the first sentence available.
+const FUN_FACT_KEYWORDS = [
+  'first', 'only', 'largest', 'smallest', 'oldest', 'youngest', 'tallest', 'deepest',
+  'highest', 'longest', 'shortest', 'endemic', 'invented', 'discovered', 'founded',
+  'named after', 'famous for', 'known for', 'birthplace', 'unique', 'rare', 'record',
+  'unesco', 'world heritage', 'legend', 'myth', 'battle of', 'treaty of', 'extinct',
+  'species', 'volcano', 'eruption', 'earthquake', 'hosted the', 'olympics', 'capital of',
+  "world's", 'biosphere reserve', 'national park', 'assassinat', 'coronation',
+  'meteorite', 'shipwreck', 'sunken', 'ghost town', 'haunted', 'pirate', 'shrine',
+  'sacred', 'ritual', 'festival', 'annual', 'tribe', 'indigenous', 'colonial',
+  'independence', 'revolution', 'exiled', 'buried', 'tomb', 'beaches', 'coral reef',
+  'rainforest', 'cloud forest', 'wildlife sanctuary', 'migratory'
+];
+
+// The lead paragraph (used for the Geography card above) is usually dry — "X is a
+// town in Y with population Z". The genuinely interesting stuff (a famous first, an
+// odd bit of history, an economic base, a climate quirk) tends to live further down
+// the article, so these all work off the FULL plain-text article rather than just
+// the lead. Fetched once and reused for fun facts, economy, and climate so a search
+// doesn't make three separate full-article requests.
+
+// A plain ". " + capital-letter split treats any abbreviation as a sentence
+// boundary — "asked Karen E. Stothert to excavate" gets chopped into "...asked
+// Karen E." + "Stothert to excavate...", producing exactly the incoherent,
+// context-free fragments this was reported for. Protect periods that don't really
+// end a sentence (single-letter initials, common abbreviations) before splitting.
+const ABBREVIATIONS_RE = /\b(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|Mt|Ft|Sr|Jr|vs|etc|approx|No|Co|Inc|Ltd|Gen|Col|Rev|Capt|Lt|Sgt|Ave|Blvd|Dept|Univ)\.(?=\s)/g;
+const SENTENCE_GUARD = '@@ABBREV@@'; // distinctive token standing in for a protected period, restored below
+
+function splitIntoSentences(text) {
+  const protectedText = text.replace(ABBREVIATIONS_RE, m => m.slice(0, -1) + SENTENCE_GUARD);
+  return protectedText
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
+    .map(s => s.split(SENTENCE_GUARD).join('.').trim())
+    .filter(s => s.length > 40 && s.length < 400);
+}
+
+// Splits the raw explaintext output into {heading, text} sections (Wikipedia marks
+// them "== Heading ==" / "=== Subheading ===") instead of just discarding the
+// headings — so economy/climate facts can be pulled from an actual "Economy" or
+// "Climate" section when the article has one, rather than guessing from keyword
+// hits anywhere in the article regardless of what they're actually about (e.g. a
+// stray mention of "oil prices" funding an unrelated museum project).
+function splitIntoSections(fullText) {
+  const sections = [{ heading: '', lines: [] }];
+  for (const line of fullText.split('\n')) {
+    const m = line.trim().match(/^(=+)\s*(.+?)\s*\1$/);
+    if (m) sections.push({ heading: m[2], lines: [] });
+    else if (line.trim()) sections[sections.length - 1].lines.push(line);
+  }
+  return sections.map(sec => ({ heading: sec.heading, text: sec.lines.join(' ') }));
+}
+
+function numericBoost(s) {
+  let score = 0;
+  if (/\b(1[5-9]|20)\d{2}\b/.test(s)) score += 1; // mentions a specific year
+  if (/\b\d[\d,]*\s?(million|thousand|billion|km|meters|metres|feet|species|%)\b/i.test(s)) score += 1;
+  return score;
+}
+
+// Whole-article fallback: only counts a sentence if it actually contains one of the
+// topic keywords, since without a dedicated section to anchor to there's no other
+// signal that a sentence is really "about" that topic rather than just passing
+// through a related word.
+function pickTopSentences(sentences, keywords, count) {
+  return sentences
+    .map(s => {
+      const lower = s.toLowerCase();
+      const kwScore = keywords.reduce((n, kw) => n + (lower.includes(kw) ? 1 : 0), 0);
+      const score = kwScore > 0 ? kwScore + numericBoost(s) : 0;
+      return { s, score };
+    })
+    .filter(x => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, count)
+    .map(x => x.s);
+}
+
+// Section-sourced: every sentence here already comes from an on-topic section (by
+// its heading), so there's no need to gate on keyword hits — just prefer the more
+// specific/quantitative sentences within it.
+function pickBestFromSection(sectionText, count) {
+  const sentences = splitIntoSentences(sectionText);
+  return sentences
+    .map(s => ({ s, score: 1 + numericBoost(s) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, count)
+    .map(x => x.s);
+}
+
+function pickFunFacts(sentences, count = 3) { return pickTopSentences(sentences, FUN_FACT_KEYWORDS, count); }
+
+async function getFullArticleText(title) {
+  const url = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(title)}&format=json&origin=*`;
+  const data = await safeJson(url);
+  const page = Object.values(data?.query?.pages || {})[0];
+  return page?.extract || '';
+}
+
+async function getArticleFacts(title) {
+  const text = await getFullArticleText(title);
+  if (!text) return { funFacts: [], economyFacts: [], climateFacts: [] };
+
+  const sections = splitIntoSections(text);
+  const economySection = sections.find(sec => /econom|income|financ/i.test(sec.heading));
+  const climateSection = sections.find(sec => /climat|weather/i.test(sec.heading));
+
+  // Fun facts pulls from everywhere EXCEPT the sections already dedicated to economy
+  // and climate below. Without this, a sentence like "the highest temperature ever
+  // recorded was..." shows up in both Fun Facts and Climate — generic superlative
+  // words ("highest", "first", "record") that make something fun-fact-worthy are
+  // exactly the words climate/economy prose is full of.
+  const funFactSentences = sections
+    .filter(sec => sec !== economySection && sec !== climateSection)
+    .flatMap(sec => splitIntoSentences(sec.text));
+
+  // Unlike fun facts (inherently a whole-article search — there's no dedicated
+  // "fun facts" section to anchor to), economy and climate are only shown when the
+  // article actually has a real section for them. A keyword-search fallback across
+  // unrelated prose was producing coherent-sounding but off-topic picks (a passing
+  // mention of "oil prices" funding an unrelated museum project, "Bank" as part of
+  // an institution's name) — better to show nothing than a confident-sounding guess.
+  return {
+    funFacts: pickFunFacts(funFactSentences),
+    economyFacts: economySection ? pickBestFromSection(economySection.text, 3) : [],
+    climateFacts: climateSection ? pickBestFromSection(climateSection.text, 3) : []
+  };
+}
+
+// Wikipedia's media-list marks flags/coats-of-arms/locator-maps etc as
+// showInGallery:true right alongside real photos, so that flag alone isn't a
+// reliable filter — a Porto test run still let through Flag_of_Porto.svg,
+// Porto_COA.svg, and a road-shield icon. Real photos are essentially always
+// raster (jpg/png), while flags/seals/maps/logos are almost always vector (svg),
+// so filtering by file extension plus a few common filename patterns does the job
+// without needing per-image content inspection.
+function isLikelyPhoto(item) {
+  if (!/\.(jpe?g|png|tiff?)$/i.test(item.title)) return false;
+  return !/flag_of|coat_of_arms|_coa[._]|seal_of|locator_map|_map[._]|logo[._]|emblem_of/i.test(item.title);
+}
+
+// Tries the /api/photos serverless proxy first (see api/photos.js — real, popular
+// Unsplash photography, held behind a server-side key). Falls back to scraping the
+// Wikipedia article's own images if the proxy isn't deployed, isn't configured with
+// a key yet, or fails for any reason — so the gallery keeps working either way.
+async function getPlaceImages(title, limit = 10) {
+  try {
+    const data = await safeJson(`/api/photos?q=${encodeURIComponent(title)}`);
+    if (data.photos?.length) return data.photos.slice(0, limit);
+  } catch (e) { /* fall through to the Wikipedia-based fallback below */ }
+  return getPlaceImagesFallback(title, limit);
+}
+
+async function getPlaceImagesFallback(title, limit = 10) {
+  const url = `https://en.wikipedia.org/api/rest_v1/page/media-list/${encodeURIComponent(title)}`;
+  const data = await safeJson(url);
+  const items = (data?.items || []).filter(i => i.type === 'image' && isLikelyPhoto(i));
+  return items.slice(0, limit).map(item => {
+    const best = (item.srcset || []).find(s => s.scale === '2x') || (item.srcset || [])[0];
+    const src = best?.src ? (best.src.startsWith('//') ? 'https:' + best.src : best.src) : null;
+    return { title: item.title.replace(/^File:/, '').replace(/\.[a-z]+$/i, '').replace(/_/g, ' '), src };
+  }).filter(p => p.src);
+}
+
+// Geosearch returns ANY article with coordinates in the radius — radio/TV transmitters,
+// utility infrastructure, etc, not just landmarks. Filter those out using categories
+// (fetched in the same call via generator=geosearch) plus a call-sign pattern as backup.
+const NON_ATTRACTION_CATEGORY_RE = new RegExp([
+  'radio station', 'television station', 'broadcast', 'transmitter', 'relay station',
+  'mass media', 'cell site', 'telecommunications',
+  'electoral district', 'riding \\(', 'census tract', 'census division', 'census-designated',
+  'postal code',
+  'power station', 'substation', 'electrical? infrastructure', '\\bdams?\\b', 'water treatment', 'sewage', 'wastewater',
+  'weather station', 'meteorological station', '\\bbuoys?\\b',
+  'companies based in', 'corporate headquarters', 'headquarters of', 'business(es)? based in',
+  'newspaper', 'publishing compan',
+  'elementary school', 'primary school', 'secondary school', 'high school',
+  'hospital',
+  'cemeter(y|ies)',
+  'residential building', 'apartment building', 'condominium', 'housing estate', 'housing development'
+].join('|'), 'i');
+const CALLSIGN_TITLE_RE = /^[A-Z]{3,4}-(FM|AM|TV|DT|HD\d?)$/;
+
+// Tries the /api/places serverless proxy first (see api/places.js — real Google
+// Places data: ratings, categories, a proper Maps link). Falls back to Wikipedia
+// geosearch if the proxy isn't deployed/configured or fails. The proxy's results are
+// a superset of the fallback's {title, lat, lon, dist} shape, so rendering code that
+// only reads those fields works unchanged either way.
+async function getNearby(lat, lon, excludeTitle) {
+  try {
+    const data = await safeJson(`/api/places?lat=${lat}&lon=${lon}`);
+    if (data.results?.length) return data.results;
+  } catch (e) { /* fall through to the Wikipedia-based fallback below */ }
+  return getNearbyFallback(lat, lon, excludeTitle);
+}
+
+async function getNearbyFallback(lat, lon, excludeTitle) {
+  // Step 1: plain geosearch — fast, reliable, gives us title/lat/lon/dist for each hit.
+  const geoUrl = `https://en.wikipedia.org/w/api.php?action=query&list=geosearch` +
+    `&gscoord=${lat}|${lon}&gsradius=8000&gslimit=20&format=json&origin=*`;
+  const geoData = await safeJson(geoUrl);
+  const items = (geoData?.query?.geosearch || []).filter(x => x.title !== excludeTitle);
+  if (!items.length) return [];
+
+  // Step 2: look up categories for those titles in a separate call (titles=, not generator=)
+  // so a page with a long category list can't truncate the whole batch. If this call fails
+  // for any reason, fail open — show unfiltered results rather than an empty list.
+  let categoriesByTitle = {};
+  try {
+    const catUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(items.map(i => i.title).join('|'))}` +
+      `&prop=categories&cllimit=500&format=json&origin=*`;
+    const catData = await safeJson(catUrl);
+    Object.values(catData?.query?.pages || {}).forEach(p => {
+      categoriesByTitle[p.title] = (p.categories || []).map(c => c.title);
+    });
+  } catch (e) { /* category lookup failed — leave categoriesByTitle empty, filter degrades gracefully */ }
+
+  const filtered = items.filter(it => {
+    if (CALLSIGN_TITLE_RE.test(it.title)) return false;
+    const cats = categoriesByTitle[it.title] || [];
+    return !cats.some(c => NON_ATTRACTION_CATEGORY_RE.test(c));
+  });
+
+  return filtered.slice(0, 8);
+}
+
+// Tries the /api/news serverless proxy first (see api/news.js — GNews, generally
+// better small-town coverage than GDELT per the app's own known limitations). Falls
+// back to GDELT if the proxy isn't deployed/configured or fails. Reshaped to the
+// same {url, title, domain, seendate} article shape either way.
+async function getNews(name) {
+  try {
+    const data = await safeJson(`/api/news?q=${encodeURIComponent(name)}`);
+    if (data.articles?.length) return data.articles;
+  } catch (e) { /* fall through to the GDELT-based fallback below */ }
+  return getNewsFallback(name);
+}
+
+async function getNewsFallback(name) {
+  const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent('"' + name + '"')}&mode=artlist&maxrecords=8&format=json&sort=datedesc`;
+  const data = await safeJson(url);
+  return data?.articles || [];
+}
+
+// Fetched independently from the main Promise.allSettled batch in runSearch — see
+// the comment there. Patches the news card in place once GDELT responds (or fails).
+let newsRequestId = 0;
+async function loadNewsCard(placeName) {
+  const requestId = ++newsRequestId;
+  let articles = [];
+  try {
+    articles = await getNews(placeName);
+  } catch (e) { /* fall through to the "unavailable" fallback below */ }
+
+  if (requestId !== newsRequestId) return; // a newer search has since started
+  const card = document.getElementById('newsCard');
+  if (!card) return; // user navigated to a different search before this resolved
+
+  if (articles.length) {
+    card.innerHTML = `<div class="section-title"><span class="icon">📰</span> Recent Local News</div>` +
+      articles.slice(0, 6).map(a => `
+        <div class="news-item">
+          <a href="${a.url}" target="_blank" rel="noopener">${a.title}</a>
+          <div class="news-meta">${a.domain || ''} ${a.seendate ? '· ' + a.seendate.slice(0,8) : ''}</div>
+        </div>`).join('');
+  } else {
+    card.innerHTML = `<div class="section-title"><span class="icon">📰</span> Recent Local News</div>
+      <p class="empty">Live news feed unavailable.</p>
+      <a class="fallback-link" href="https://news.google.com/search?q=${encodeURIComponent(placeName)}" target="_blank" rel="noopener">Search Google News for ${placeName} →</a>`;
+  }
+}
+
+function fmtCoord(lat, lon) {
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
+}
+
+function dayLabel(dateStr) {
+  const d = new Date(dateStr);
+  return d.toLocaleDateString(undefined, { weekday: 'short' });
+}
+
+async function runSearch(rawQuery, chosenIndex, preResolvedPlace) {
+  const q = (rawQuery || input.value).trim();
+  if (!q && !preResolvedPlace) return;
+  hideSuggestions();
+  goBtn.disabled = true;
+  resultsEl.innerHTML = '';
+
+  let place;
+
+  if (preResolvedPlace) {
+    place = preResolvedPlace;
+  } else {
+    setStatus('Searching for "' + q + '"…');
+    let candidates;
+    try {
+      candidates = await geocodeWithFallback(q);
+    } catch (e) {
+      setStatus('');
+      resultsEl.innerHTML = `<div class="card"><p class="error">Couldn't reach the geocoding service. Check your connection and try again.</p></div>`;
+      goBtn.disabled = false;
+      return;
+    }
+
+    if (!candidates.length) {
+      setStatus('');
+      resultsEl.innerHTML = `<div class="card"><p class="empty">No matches found for "${q}" in either the geocoding database or Wikipedia. Try the more common/English spelling, or a nearby larger city.</p></div>`;
+      goBtn.disabled = false;
+      return;
+    }
+
+    if (candidates.length > 1 && chosenIndex === undefined) {
+      setStatus('Multiple matches — pick one:');
+      resultsEl.innerHTML = `<div class="card"><div class="candidates">${candidates.map((c, i) => `
+        <button onclick="runSearch('${q.replace(/'/g, "\\'")}', ${i})">
+          ${candidateLabel(c)}
+          <span style="color:var(--muted); float:right;">${fmtCoord(c.latitude, c.longitude)}</span>
+        </button>`).join('')}</div></div>`;
+      goBtn.disabled = false;
+      return;
+    }
+    place = candidates[chosenIndex || 0];
+  }
+
+  saveHistory([place.name, place.country || place.country_code].filter(Boolean).join(', '));
+  focusGlobeOn(place.latitude, place.longitude);
+  updateGlobeInfo(place, null);
+  renderPhotoGallery([]); // clear out the previous search's photos while this one loads
+  setStatus('Gathering weather, geography, economy, climate, attractions, and news…');
+
+  // Unlike the weather/attractions/news calls below, this isn't behind Promise.allSettled —
+  // if it threw uncaught (a Wikipedia API hiccup, rate limit, etc.) the whole search would
+  // freeze forever on "Gathering weather, geography, attractions, and news…" with the button
+  // stuck disabled and no error shown. Treat a failure here the same as "no article found".
+  let resolvedTitle = null;
+  try {
+    resolvedTitle = await resolveWikiTitle(place);
+  } catch (e) { /* fall through — geography card will show "No summary found" */ }
+
+  // News (GDELT) is excluded from this batch on purpose. Its coverage is uneven
+  // (see known limitations) and it's sometimes just slow — if it's the slowest of
+  // five calls, Promise.allSettled would hold up weather/geography/attractions/facts
+  // too, even though those are all typically ready in ~1s. It's fetched
+  // separately below so a slow news lookup can't make the whole page feel stuck.
+  const [weatherRes, wikiRes, nearbyRes, articleFactsRes, imagesRes] = await Promise.allSettled([
+    getWeather(place.latitude, place.longitude),
+    resolvedTitle ? getWikiSummary(resolvedTitle).then(s => ({title: resolvedTitle, s})) : Promise.resolve(null),
+    getNearby(place.latitude, place.longitude, resolvedTitle),
+    resolvedTitle ? getArticleFacts(resolvedTitle) : Promise.resolve({ funFacts: [], economyFacts: [], climateFacts: [] }),
+    resolvedTitle ? getPlaceImages(resolvedTitle) : Promise.resolve([])
+  ]);
+
+  setStatus('');
+  updateGlobeInfo(place, weatherRes.status === 'fulfilled' ? weatherRes.value.current.temperature_2m : null);
+  renderPhotoGallery(imagesRes.status === 'fulfilled' ? imagesRes.value : []);
+
+  const facts = articleFactsRes.status === 'fulfilled' ? articleFactsRes.value : { funFacts: [], economyFacts: [], climateFacts: [] };
+  const localTime = place.timezone
+    ? new Date().toLocaleTimeString('en-US', { timeZone: place.timezone, hour: '2-digit', minute: '2-digit' })
+    : null;
+
+  let html = '';
+
+  // Header card
+  html += `<div class="card header-card">
+    <p class="place-name">${place.name}</p>
+    <p class="place-sub">${[place.admin1, place.admin2, place.country].filter(Boolean).join(', ')}</p>
+    <div class="quickfacts">
+      <div class="qf"><div class="label">Coordinates</div><div class="value">${fmtCoord(place.latitude, place.longitude)}</div></div>
+      ${place.population ? `<div class="qf"><div class="label">Population</div><div class="value">${place.population.toLocaleString()}</div></div>` : ''}
+      ${place.elevation !== undefined ? `<div class="qf"><div class="label">Elevation</div><div class="value">${Math.round(place.elevation)} m</div></div>` : ''}
+      <div class="qf"><div class="label">Timezone</div><div class="value">${place.timezone || '—'}</div></div>
+      ${localTime ? `<div class="qf"><div class="label">Local Time</div><div class="value">${localTime}</div></div>` : ''}
+    </div>
+    ${place._wikiTitle ? '<p style="color:var(--muted); font-size:0.78rem; margin:12px 0 0;">Located via Wikipedia — this place wasn\'t in the weather geocoder\'s database, so population/elevation aren\'t available.</p>' : ''}
+  </div>`;
+
+  // Economy & climate cards — right under the header ("world") box. Only shown
+  // when we actually found something worth saying; an empty "nothing found" card
+  // would be more clutter than it's worth, especially for small towns.
+  if (facts.economyFacts.length) {
+    html += `<div class="card">
+      <div class="section-title"><span class="icon">💰</span> Economy &amp; Income</div>
+      <ul class="fact-list">${facts.economyFacts.map(f => `<li>${f}</li>`).join('')}</ul>
+    </div>`;
+  }
+  if (facts.climateFacts.length) {
+    html += `<div class="card">
+      <div class="section-title"><span class="icon">🌦️</span> Climate</div>
+      <ul class="fact-list">${facts.climateFacts.map(f => `<li>${f}</li>`).join('')}</ul>
+    </div>`;
+  }
+
+  // Fun facts card — only shown when we actually found something worth saying;
+  // "no fun facts found" would undercut the point of the card.
+  if (facts.funFacts.length) {
+    html += `<div class="card fun-fact-card">
+      <div class="section-title"><span class="icon">✨</span> Fun Facts</div>
+      <ul class="fun-fact-list">${facts.funFacts.map(f => `<li>${f}</li>`).join('')}</ul>
+    </div>`;
+  }
+
+  // Weather card
+  html += `<div class="card">
+    <div class="section-title"><span class="icon">🌤️</span> Weather</div>`;
+  if (weatherRes.status === 'fulfilled') {
+    const w = weatherRes.value;
+    const code = w.current.weather_code;
+    const [desc, emoji] = WEATHER_CODES[code] || ['—','🌡️'];
+    html += `<div class="weather-row">
+      <div>
+        <div class="weather-now">${emoji} ${Math.round(w.current.temperature_2m)}°C</div>
+        <div class="weather-desc">${desc} · feels like ${Math.round(w.current.apparent_temperature)}°C · humidity ${w.current.relative_humidity_2m}%</div>
+      </div>
+    </div>
+    <div class="forecast">
+      ${w.daily.time.map((t, i) => {
+        const [d, e] = WEATHER_CODES[w.daily.weather_code[i]] || ['—','🌡️'];
+        return `<div class="fday"><div class="d">${dayLabel(t)}</div><div>${e}</div><div class="t">${Math.round(w.daily.temperature_2m_max[i])}° / ${Math.round(w.daily.temperature_2m_min[i])}°</div></div>`;
+      }).join('')}
+    </div>`;
+  } else {
+    html += `<p class="error">Weather data unavailable right now.</p>`;
+  }
+  html += `</div>`;
+
+  // Geography / nature card
+  html += `<div class="card">
+    <div class="section-title"><span class="icon">🗺️</span> Geography &amp; Nature</div>`;
+  if (wikiRes.status === 'fulfilled' && wikiRes.value?.s && wikiRes.value.s.extract) {
+    const s = wikiRes.value.s;
+    html += `<p class="extract">${s.extract}</p>
+      <a class="wiki-link" href="${s.content_urls?.desktop?.page || '#'}" target="_blank" rel="noopener">Read more on Wikipedia →</a>`;
+  } else {
+    html += `<p class="empty">No summary found. Try including the country in your search.</p>`;
+  }
+  html += `</div>`;
+
+  // Attractions card
+  html += `<div class="card">
+    <div class="section-title"><span class="icon">📍</span> Nearby Attractions &amp; Points of Interest</div>`;
+  if (nearbyRes.status === 'fulfilled' && nearbyRes.value.length) {
+    // Places-sourced results (proxy) carry a mapsUrl and no guaranteed Wikipedia
+    // article — link the title straight to its Google Maps place page instead of
+    // guessing a Wikipedia URL that might not exist or might point at the wrong
+    // thing. Wikipedia-sourced results (fallback) keep the original behavior.
+    html += `<ul class="attractions">${nearbyRes.value.map(a => {
+      const titleLink = a.mapsUrl
+        ? `<a href="${a.mapsUrl}" target="_blank" rel="noopener">${a.title}</a>`
+        : `<a href="https://en.wikipedia.org/wiki/${encodeURIComponent(a.title.replace(/ /g,'_'))}" target="_blank" rel="noopener">${a.title}</a>`;
+      const mapLink = a.mapsUrl ? '' : `<a class="map-link" href="https://www.google.com/maps?q=${a.lat},${a.lon}" target="_blank" rel="noopener">📍 Map</a>`;
+      const category = a.category ? `<span class="attraction-tag">${a.category}</span>` : '';
+      const rating = a.rating != null ? `<span class="attraction-tag">⭐ ${a.rating.toFixed(1)}${a.ratingCount ? ` (${a.ratingCount})` : ''}</span>` : '';
+      return `
+      <li>
+        <div class="attraction-links">
+          ${titleLink}
+          ${category}
+          ${rating}
+          ${mapLink}
+        </div>
+        <span class="dist">${(a.dist/1000).toFixed(1)} km</span>
+      </li>`;
+    }).join('')}</ul>`;
+  } else {
+    html += `<p class="empty">No nearby points of interest found.</p>`;
+  }
+  html += `</div>`;
+
+  // News card — starts as a loading placeholder; getNews() is kicked off separately
+  // below (not awaited here) so it can't delay everything else on the page.
+  html += `<div class="card" id="newsCard">
+    <div class="section-title"><span class="icon">📰</span> Recent Local News</div>
+    <p class="empty">Loading local news…</p>
+  </div>`;
+
+  resultsEl.innerHTML = html;
+  loadNewsCard(place.name);
+  goBtn.disabled = false;
+}
+
+// ---- Autocomplete ----
+let debounceTimer = null;
+let currentSuggestions = [];
+let activeIndex = -1;
+let lastRequestId = 0;
+
+function hideSuggestions() {
+  suggestionsEl.classList.add('hidden');
+  suggestionsEl.innerHTML = '';
+  currentSuggestions = [];
+  activeIndex = -1;
+}
+
+function suggestionLabel(c) {
+  return candidateLabel(c);
+}
+
+function renderSuggestions(list) {
+  currentSuggestions = list;
+  activeIndex = -1;
+  if (!list.length) { hideSuggestions(); return; }
+  suggestionsEl.innerHTML = list.map((c, i) => `
+    <div class="suggestion-item" data-index="${i}">
+      <span class="place-part">${c.name}</span>
+      <span class="region-part">${[c.admin2, c.admin1, c.country || c.country_code].filter(Boolean).join(', ')}</span>
+    </div>`).join('');
+  suggestionsEl.classList.remove('hidden');
+  [...suggestionsEl.querySelectorAll('.suggestion-item')].forEach(el => {
+    el.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const idx = Number(el.dataset.index);
+      pickSuggestion(idx);
+    });
+  });
+}
+
+function pickSuggestion(idx) {
+  const c = currentSuggestions[idx];
+  if (!c) return;
+  input.value = suggestionLabel(c);
+  hideSuggestions();
+  runSearch(null, undefined, c);
+}
+
+async function fetchSuggestions(rawVal) {
+  const requestId = ++lastRequestId;
+  try {
+    const results = await geocodeSmart(rawVal);
+    if (requestId !== lastRequestId) return; // stale response, a newer keystroke has since fired
+    renderSuggestions(results.slice(0, 8));
+  } catch (e) {
+    if (requestId === lastRequestId) hideSuggestions();
+  }
+}
+
+input.addEventListener('input', () => {
+  clearTimeout(debounceTimer);
+  const val = input.value.trim();
+  if (val.length < 3) { hideSuggestions(); return; }
+  debounceTimer = setTimeout(() => fetchSuggestions(val), 300);
+});
+
+input.addEventListener('keydown', e => {
+  const items = suggestionsEl.querySelectorAll('.suggestion-item');
+  if (!suggestionsEl.classList.contains('hidden') && items.length) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeIndex = Math.min(activeIndex + 1, items.length - 1);
+      items.forEach((el, i) => el.classList.toggle('active', i === activeIndex));
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIndex = Math.max(activeIndex - 1, 0);
+      items.forEach((el, i) => el.classList.toggle('active', i === activeIndex));
+      return;
+    }
+    if (e.key === 'Escape') { hideSuggestions(); return; }
+    if (e.key === 'Enter' && activeIndex >= 0) {
+      e.preventDefault();
+      pickSuggestion(activeIndex);
+      return;
+    }
+  }
+  if (e.key === 'Enter') { hideSuggestions(); runSearch(); }
+});
+
+document.addEventListener('click', (e) => {
+  if (!suggestionsEl.contains(e.target) && e.target !== input) hideSuggestions();
+});
+
+goBtn.addEventListener('click', () => runSearch());
+</script>
+</body>
+</html>

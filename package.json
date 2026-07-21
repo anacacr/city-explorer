@@ -1,0 +1,10 @@
+{
+  "name": "city-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Look up any city or town and get its weather, geography, economy, climate, attractions, photos, and news in one page.",
+  "engines": {
+    "node": ">=18"
+  }
+}
